@@ -7,19 +7,29 @@ import { purgeOldData, RETENTION_DAYS } from '../lib/retention.js'
 // rows we declare.
 function stubSvc({ envs = [], deletedVersions = [], deletedAudits = [] } = {}) {
   const calls = []
-  const deleteChain = (table, deleted) => ({
-    eq(c, v) {
-      calls.push(['eq', table, c, v])
-      return this
-    },
-    lt(c, v) {
-      calls.push(['lt', table, c, v])
-      return this
-    },
-    then(resolve) {
-      return Promise.resolve({ data: deleted, error: null }).then(resolve)
-    },
-  })
+  const deleteChain = (table, deleted) => {
+    let selected = false
+    return {
+      eq(c, v) {
+        calls.push(['eq', table, c, v])
+        return this
+      },
+      lt(c, v) {
+        calls.push(['lt', table, c, v])
+        return this
+      },
+      select(columns) {
+        calls.push(['select', table, columns])
+        selected = true
+        return this
+      },
+      then(resolve) {
+        // PostgREST returns data null for a delete with no select(),
+        // so the stub only resolves rows when select() was called.
+        return Promise.resolve({ data: selected ? deleted : null, error: null }).then(resolve)
+      },
+    }
+  }
   return {
     calls,
     from(table) {
@@ -53,6 +63,15 @@ describe('purgeOldData', () => {
     assert.equal(result.cutoff, cutoff)
     assert.equal(result.deleted_versions, 1)
     assert.equal(result.deleted_audit_events, 0)
+    // The counts above only come back when the delete selects rows.
+    assert.ok(
+      svc.calls.some((c) => c[0] === 'select' && c[1] === 'versions' && c[2] === 'id'),
+      'versions delete must select id'
+    )
+    assert.ok(
+      svc.calls.some((c) => c[0] === 'select' && c[1] === 'audit_events' && c[2] === 'id'),
+      'audit delete must select id'
+    )
 
     const ltCalls = svc.calls.filter((c) => c[0] === 'lt')
     assert.ok(
@@ -84,16 +103,16 @@ describe('purgeOldData', () => {
 
   it('propagates a delete failure instead of reporting success', async () => {
     const failed = { data: null, error: new Error('db down') }
-    const fail = () => Promise.resolve(failed)
+    const chain = {
+      select: () => chain,
+      eq: () => chain,
+      lt: () => chain,
+      then: (resolve) => Promise.resolve(failed).then(resolve),
+    }
     const svc = {
       from(table) {
         if (table === 'environments') return { select: () => Promise.resolve({ data: [], error: null }) }
-        return {
-          delete: () => ({
-            eq: () => ({ lt: () => ({ lt: fail }) }),
-            lt: fail,
-          }),
-        }
+        return { delete: () => chain }
       },
     }
     await assert.rejects(() => purgeOldData(svc, { now }), /db down/)

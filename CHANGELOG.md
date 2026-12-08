@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 - 2026-12-08
+
+- Fixed rollback from a filtered history view spuriously failing with 409 "head moved". The history view derived the head seq from versions[0], which under a search or key filter is the newest matching version, not the head. It now uses the true head seq the server already returns (total). The undo target is found by head seq instead of versions[0] for the same reason, and the "Showing the 100 newest versions" hint no longer shows while a filter is active.
+
 ## 0.1.1 - 2026-12-07
 
 - Fixed the retention purge reporting zero rows deleted. The deletes in lib/retention.js never selected rows, so PostgREST returned null and the cron response always said 0 even when rows were purged. The deletes now select id, and the test stub only returns rows when select was called, so the count assertion is a real regression test.

@@ -41,6 +41,7 @@ function changesOf(diff) {
 
 export default function HistoryView({ projectId, env, initialKey, initialSeq, onMutated }) {
   const [versions, setVersions] = useState([])
+  const [headSeq, setHeadSeq] = useState(null) // true head seq from the server (data.total)
   const [hasMore, setHasMore] = useState(false)
   const [search, setSearch] = useState('')
   const [keyFilter, setKeyFilter] = useState(initialKey ?? '')
@@ -63,6 +64,7 @@ export default function HistoryView({ projectId, env, initialKey, initialSeq, on
       if (!res.ok) throw new Error(data.error || 'could not load history')
       const vs = data.versions ?? []
       setVersions(vs)
+      setHeadSeq(data.total ?? null)
       setHasMore(!!data.hasMore)
       // deep link from the activity log: expand the linked version once
       if (seqLink.current != null) {
@@ -86,8 +88,9 @@ export default function HistoryView({ projectId, env, initialKey, initialSeq, on
     return () => clearTimeout(t)
   }, [toast])
 
-  const headSeq = versions[0]?.seq
-
+  // headSeq comes from the server, not from versions[0]: with a search
+  // or key filter active, versions[0] is the newest matching version,
+  // not the head, so rollbacks 409d as "head moved" though nothing moved.
   function startRollback(v) {
     if (env === 'prod') {
       setRbError('')
@@ -116,7 +119,9 @@ export default function HistoryView({ projectId, env, initialKey, initialSeq, on
       }
       if (!res.ok) throw new Error(data.error || 'rollback failed')
       setConfirmRb(null)
-      const prevHead = versions[0]
+      // Undo target is the pre-rollback head, found by seq: versions[0]
+      // is the newest match, not the head, while a filter is active.
+      const prevHead = versions.find((v) => v.seq === headSeq)
       await load()
       onMutated?.()
       if (!silent && env !== 'prod' && prevHead) {
@@ -153,7 +158,7 @@ export default function HistoryView({ projectId, env, initialKey, initialSeq, on
           aria-label="Search history"
         />
         <span className="spacer" />
-        {hasMore && <span className="hint">Showing the 100 newest versions.</span>}
+        {hasMore && !search.trim() && !keyFilter && <span className="hint">Showing the 100 newest versions.</span>}
       </div>
 
       {keyFilter && (

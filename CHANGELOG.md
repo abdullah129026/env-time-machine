@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 - 2026-12-09
+
+- Add: `package-lock.json`. The repo had no lockfile, so every `npm install` (CI, Vercel, local) resolved the floating ranges (`@supabase/*`, `react`) fresh, and `npm audit` refused to run at all. Installs now resolve to the pinned versions, and CI uses `npm ci` with the npm cache instead of `npm install`.
+
 ## 0.1.2 - 2026-12-08
 
 - Fixed rollback from a filtered history view spuriously failing with 409 "head moved". The history view derived the head seq from versions[0], which under a search or key filter is the newest matching version, not the head. It now uses the true head seq the server already returns (total). The undo target is found by head seq instead of versions[0] for the same reason, and the "Showing the 100 newest versions" hint no longer shows while a filter is active.

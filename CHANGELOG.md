@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 - 2026-12-10
+
+- Fix activity actor filter: the filter went straight into an ilike pattern, so `%` or `_` in the typed text acted as wildcards (a bare `%` matched every actor). The filter now escapes `\`, `%`, and `_` so it stays a literal substring search. One new test covers the escaped pattern.
+
 ## 0.1.3 - 2026-12-09
 
 - Add: `package-lock.json`. The repo had no lockfile, so every `npm install` (CI, Vercel, local) resolved the floating ranges (`@supabase/*`, `react`) fresh, and `npm audit` refused to run at all. Installs now resolve to the pinned versions, and CI uses `npm ci` with the npm cache instead of `npm install`.

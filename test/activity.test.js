@@ -77,6 +77,17 @@ describe('listAuditEvents', () => {
     assert.ok(svc.calls.some((c) => c[0] === 'lte' && c[1] === 'created_at'))
   })
 
+  it('escapes ilike wildcards in the actor filter', async () => {
+    const svc = stubSvc()
+    await listAuditEvents(svc, 'proj-1', { actor: '100%_x\\y' })
+    assert.ok(
+      svc.calls.some(
+        (c) => c[0] === 'ilike' && c[1] === 'actor_email' && c[2] === '%100\\%\\_x\\\\y%'
+      ),
+      `ilike pattern wrong: ${JSON.stringify(svc.calls)}`
+    )
+  })
+
   it('resolves the env name to an id before filtering', async () => {
     const svc = stubSvc()
     await listAuditEvents(svc, 'proj-1', { env: 'prod' })

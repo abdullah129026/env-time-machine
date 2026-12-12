@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   rollbackChanges,
   rollbackVersion,
+  previewRollback,
   requireProdConfirm,
   HeadMovedError,
   InputError,
@@ -189,5 +190,32 @@ describe('requireProdConfirm', () => {
     )
     const res = await rollbackVersion(svc, { ...base, env: 'prod', confirmed: true })
     assert.equal(res.seq, 4)
+  })
+})
+
+describe('previewRollback', () => {
+  it('diffs current head -> target, masked, and writes nothing', async () => {
+    const rpcCalls = []
+    const svc = rollbackSvc(rpcCalls)
+    const res = await previewRollback(svc, { projectId: 'project-1', env: 'prod', targetVersionId: 'v1' })
+    assert.equal(res.headSeq, 3)
+    // head v3 (A=one-new, B=two-new) -> v1 (A=one-old, B tombstoned)
+    assert.deepEqual(res.diff, [
+      { key: 'A', kind: 'updated', oldValueMasked: MASK, newValueMasked: MASK },
+      { key: 'B', kind: 'deleted', oldValueMasked: MASK, newValueMasked: null },
+    ])
+    const body = JSON.stringify(res)
+    for (const secret of ['one-new', 'two-new', 'one-old']) {
+      assert.ok(!body.includes(secret), `leaked: ${secret}`)
+    }
+    assert.equal(rpcCalls.length, 0, 'preview must not write')
+  })
+
+  it('refuses a target from another environment', async () => {
+    const svc = rollbackSvc()
+    await assert.rejects(
+      () => previewRollback(svc, { projectId: 'project-1', env: 'prod', targetVersionId: 'nope' }),
+      /version not found/
+    )
   })
 })

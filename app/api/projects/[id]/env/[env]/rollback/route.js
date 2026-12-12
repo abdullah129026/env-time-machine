@@ -1,5 +1,5 @@
 import { gate, json, routeError } from '@/lib/guard'
-import { rollbackVersion, HeadMovedError } from '@/lib/env'
+import { rollbackVersion, previewRollback, HeadMovedError } from '@/lib/env'
 
 export async function POST(request, { params }) {
   const { id, env } = await params
@@ -14,6 +14,16 @@ export async function POST(request, { params }) {
   }
 
   try {
+    // Masked read for the prod confirm dialog: what the rollback would
+    // change from the current head. No write, no confirm needed.
+    if (body?.preview === true) {
+      const preview = await previewRollback(g.svc, {
+        projectId: id,
+        env,
+        targetVersionId: body?.targetVersionId,
+      })
+      return json(preview, 200)
+    }
     const { versionId, seq } = await rollbackVersion(g.svc, {
       projectId: id,
       env,

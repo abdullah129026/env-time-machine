@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 - 2026-12-12
+
+- Fix prod rollback confirm dialog listing the wrong keys: it showed the target version's diff against its own predecessor, not what the rollback changes from the current head, so it could invent changes that would not happen and hide deletions that would. The dialog now fetches a server-side preview (`previewRollback`, masked, read-only) and opens with the real head-to-target diff and head seq; on preview failure it does not open. Two new tests cover the preview diff, masking, no-write, and the cross-environment refusal.
+
 ## 0.1.4 - 2026-12-10
 
 - Fix activity actor filter: the filter went straight into an ilike pattern, so `%` or `_` in the typed text acted as wildcards (a bare `%` matched every actor). The filter now escapes `\`, `%`, and `_` so it stays a literal substring search. One new test covers the escaped pattern.

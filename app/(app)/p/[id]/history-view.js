@@ -91,10 +91,24 @@ export default function HistoryView({ projectId, env, initialKey, initialSeq, on
   // headSeq comes from the server, not from versions[0]: with a search
   // or key filter active, versions[0] is the newest matching version,
   // not the head, so rollbacks 409d as "head moved" though nothing moved.
-  function startRollback(v) {
+  async function startRollback(v) {
     if (env === 'prod') {
       setRbError('')
-      setConfirmRb({ version: v, headSeq, diff: v.diff })
+      // The dialog must list what the rollback changes from the current
+      // head, not v.diff (the target's diff against its predecessor).
+      // The server computes it masked; on failure do not open the dialog.
+      try {
+        const res = await fetch(`/api/projects/${projectId}/env/${env}/rollback`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ targetVersionId: v.id, preview: true }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'could not preview rollback')
+        setConfirmRb({ version: v, headSeq: data.headSeq, diff: data.diff })
+      } catch (e) {
+        setRbError(e.message)
+      }
       return
     }
     doRollback({ targetId: v.id, targetSeq: v.seq, headSeq, confirmed: false })

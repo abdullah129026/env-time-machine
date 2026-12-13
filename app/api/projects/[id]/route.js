@@ -17,7 +17,7 @@ export async function GET(_request, { params }) {
   try {
     await requireMembership(svc, id, data.user.id)
   } catch (e) {
-    if (e instanceof MembershipError) return json({ error: e.message }, { status: e.status })
+    if (e instanceof MembershipError) return json({ error: e.message }, e.status)
     return json({ error: 'could not check membership' }, 500)
   }
 
@@ -52,7 +52,7 @@ export async function PATCH(request, { params }) {
   try {
     await requireMembership(svc, id, data.user.id)
   } catch (e) {
-    if (e instanceof MembershipError) return json({ error: e.message }, { status: e.status })
+    if (e instanceof MembershipError) return json({ error: e.message }, e.status)
     return json({ error: 'could not check membership' }, 500)
   }
 

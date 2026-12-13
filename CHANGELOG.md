@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 - 2026-12-13
+
+- Fix non-member project access returning 500 instead of 403: the project route's `json` helper takes `(data, status)`, but both membership-error branches passed `{ status: e.status }`, so `NextResponse.json` threw `RangeError` inside the catch block and the handler escaped as an unhandled error. Signed-in non-members (and nonexistent project ids) now get the intended `403` JSON on GET and PATCH. One new test pins the status argument shape.
+
 ## 0.1.5 - 2026-12-12
 
 - Fix prod rollback confirm dialog listing the wrong keys: it showed the target version's diff against its own predecessor, not what the rollback changes from the current head, so it could invent changes that would not happen and hide deletions that would. The dialog now fetches a server-side preview (`previewRollback`, masked, read-only) and opens with the real head-to-target diff and head seq; on preview failure it does not open. Two new tests cover the preview diff, masking, no-write, and the cross-environment refusal.

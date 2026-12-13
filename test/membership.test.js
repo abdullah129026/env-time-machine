@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { requireMembership, MembershipError } from '../lib/membership.js'
+import { readFile } from 'node:fs/promises'
 
 // minimal stub of the supabase query builder: from().select().eq().eq().maybeSingle()
 function stubClient({ row = null, error = null } = {}) {
@@ -49,5 +50,19 @@ describe('requireMembership', () => {
       assert.equal(err, dbError)
       return true
     })
+  })
+})
+
+describe('project route membership errors', () => {
+  it('passes the status as a number, not an object', async () => {
+    // The route's json helper takes (data, status = 200). Passing
+    // { status: e.status } made NextResponse.json throw RangeError, so a
+    // non-member got a 500 instead of the intended 403 JSON.
+    const route = await readFile(
+      new URL('../app/api/projects/[id]/route.js', import.meta.url),
+      'utf8'
+    )
+    assert.ok(!route.includes('{ status: e.status }'), 'status wrapped in an object')
+    assert.equal(route.split('json({ error: e.message }, e.status)').length - 1, 2)
   })
 })

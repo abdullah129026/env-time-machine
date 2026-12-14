@@ -289,6 +289,35 @@ describe('applyImport', () => {
       InputError
     )
   })
+
+  it('rejects parse errors instead of tombstoning the unparseable key', async () => {
+    const rpcCalls = []
+    const svc = stubSvc({
+      rpcCalls,
+      tables: {
+        environments: { id: 'env-1', version_seq: 1 },
+        versions: {
+          variable_states: [
+            { key: 'BROKEN', value: 'old-secret' },
+            { key: 'KEEP', value: '1' },
+          ],
+        },
+      },
+    })
+    await assert.rejects(
+      () =>
+        applyImport(svc, {
+          projectId: 'p1',
+          envName: 'dev',
+          actorId: 'u1',
+          actorEmail: 'a@b.c',
+          text: 'KEEP=2\nBROKEN="unterminated\n',
+          apply: 'all',
+        }),
+      InputError
+    )
+    assert.equal(rpcCalls.length, 0)
+  })
 })
 
 describe('commit_version snapshot contract', () => {

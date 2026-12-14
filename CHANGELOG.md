@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 - 2026-12-14
+
+- Fix import apply silently deleting keys whose pasted line failed to parse: `applyImport` discarded the parser's errors, so a line like `BROKEN="unterminated` read as absent from the paste and the key was tombstoned in the new version, with the import reporting success. Parse errors now reject the apply as an input error naming the line, same as invalid key names already did, and nothing is written. One new test covers the tombstone case; it fails on the old code.
+
 ## 0.1.6 - 2026-12-13
 
 - Fix non-member project access returning 500 instead of 403: the project route's `json` helper takes `(data, status)`, but both membership-error branches passed `{ status: e.status }`, so `NextResponse.json` threw `RangeError` inside the catch block and the handler escaped as an unhandled error. Signed-in non-members (and nonexistent project ids) now get the intended `403` JSON on GET and PATCH. One new test pins the status argument shape.

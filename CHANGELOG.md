@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8 - 2026-12-15
+
+- Fix inline comments being stored as part of unquoted values on import: `PORT=3000 # dev server port` imported the value `3000 # dev server port`, and `EMPTY= # set this later` imported `# set this later`, while the quoted form already honored the trailing comment. The import preview shows only key and change kind, so nothing warned before Apply wrote the corrupted value. Whitespace then `#` now starts a comment in unquoted values too; a bare `#` with no space before it (URL fragment, `abc#123`) stays literal. One new test covers the comment, empty-with-comment, fragment, and bare-hash cases; it fails on the old code.
+
 ## 0.1.7 - 2026-12-14
 
 - Fix import apply silently deleting keys whose pasted line failed to parse: `applyImport` discarded the parser's errors, so a line like `BROKEN="unterminated` read as absent from the paste and the key was tombstoned in the new version, with the import reporting success. Parse errors now reject the apply as an input error naming the line, same as invalid key names already did, and nothing is written. One new test covers the tombstone case; it fails on the old code.

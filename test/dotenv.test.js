@@ -88,4 +88,16 @@ describe('parseDotenv', () => {
       { key: 'EMPTY', value: '' },
     ])
   })
+  it('strips inline comments from unquoted values, keeps bare # literal', () => {
+    const { entries, errors } = parseDotenv(
+      'PORT=3000 # dev server port\nEMPTY= # set this later\nURL=https://example.com/#section\nPASS=abc#123\n'
+    )
+    assert.deepEqual(errors, [])
+    assert.deepEqual(entries, [
+      { key: 'PORT', value: '3000' },
+      { key: 'EMPTY', value: '' },
+      { key: 'URL', value: 'https://example.com/#section' },
+      { key: 'PASS', value: 'abc#123' },
+    ])
+  })
 })

@@ -2,13 +2,15 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { purgeOldData, RETENTION_DAYS } from '../lib/retention.js'
 
-// PostgREST stub: environments.select() resolves the env rows,
-// versions/audit_events.delete() chains eq/lt and resolves the deleted
-// rows we declare.
+// PostgREST stub: environments.select() pages with order/range and caps
+// every response at 1000 rows, versions/audit_events.delete() chains
+// eq/lt and resolves an exact count of the rows it removed (also capped
+// per pass, so a purge that deletes once leaves rows behind).
 function stubSvc({ envs = [], deletedVersions = [], deletedAudits = [] } = {}) {
   const calls = []
-  const deleteChain = (table, deleted) => {
-    let selected = false
+  const queues = { versions: [...deletedVersions], audit_events: [...deletedAudits] }
+  const deleteChain = (table) => {
+    let counted = false
     return {
       eq(c, v) {
         calls.push(['eq', table, c, v])
@@ -20,13 +22,18 @@ function stubSvc({ envs = [], deletedVersions = [], deletedAudits = [] } = {}) {
       },
       select(columns) {
         calls.push(['select', table, columns])
-        selected = true
         return this
       },
       then(resolve) {
-        // PostgREST returns data null for a delete with no select(),
-        // so the stub only resolves rows when select() was called.
-        return Promise.resolve({ data: selected ? deleted : null, error: null }).then(resolve)
+        const removed = queues[table].splice(0, 1000)
+        return Promise.resolve({
+          data: removed,
+          count: counted ? removed.length : null,
+          error: null,
+        }).then(resolve)
+      },
+      _counted() {
+        counted = true
       },
     }
   }
@@ -35,15 +42,28 @@ function stubSvc({ envs = [], deletedVersions = [], deletedAudits = [] } = {}) {
     from(table) {
       calls.push(['from', table])
       if (table === 'environments') {
-        return {
+        let range = null
+        const b = {
           select() {
             calls.push(['select', table])
-            return Promise.resolve({ data: envs, error: null })
+            return b
+          },
+          order() { return b },
+          range(from, to) { range = [from, to]; return b },
+          then(resolve) {
+            const list = range ? envs.slice(range[0], range[1] + 1) : envs
+            resolve({ data: list.slice(0, 1000), error: null })
           },
         }
+        return b
       }
       return {
-        delete: () => deleteChain(table, table === 'versions' ? deletedVersions : deletedAudits),
+        delete(options) {
+          calls.push(['delete', table, options])
+          const chain = deleteChain(table)
+          if (options?.count === 'exact') chain._counted()
+          return chain
+        },
       }
     },
   }
@@ -63,14 +83,15 @@ describe('purgeOldData', () => {
     assert.equal(result.cutoff, cutoff)
     assert.equal(result.deleted_versions, 1)
     assert.equal(result.deleted_audit_events, 0)
-    // The counts above only come back when the delete selects rows.
+    // The counts above only come back with an exact count: counting the
+    // returned representation underreports past the 1000-row cap.
     assert.ok(
-      svc.calls.some((c) => c[0] === 'select' && c[1] === 'versions' && c[2] === 'id'),
-      'versions delete must select id'
+      svc.calls.some((c) => c[0] === 'delete' && c[1] === 'versions' && c[2]?.count === 'exact'),
+      'versions delete must count exact'
     )
     assert.ok(
-      svc.calls.some((c) => c[0] === 'select' && c[1] === 'audit_events' && c[2] === 'id'),
-      'audit delete must select id'
+      svc.calls.some((c) => c[0] === 'delete' && c[1] === 'audit_events' && c[2]?.count === 'exact'),
+      'audit delete must count exact'
     )
 
     const ltCalls = svc.calls.filter((c) => c[0] === 'lt')
@@ -111,11 +132,38 @@ describe('purgeOldData', () => {
     }
     const svc = {
       from(table) {
-        if (table === 'environments') return { select: () => Promise.resolve({ data: [], error: null }) }
+        if (table === 'environments') {
+          const b = {
+            select: () => b,
+            order: () => b,
+            range: () => b,
+            then: (resolve) => resolve({ data: [], error: null }),
+          }
+          return b
+        }
         return { delete: () => chain }
       },
     }
     await assert.rejects(() => purgeOldData(svc, { now }), /db down/)
+  })
+
+
+  it('pages past 1000 environments and deletes in passes past the cap', async () => {
+    const envs = Array.from({ length: 1500 }, (_, i) => ({ id: `env-${i}`, version_seq: 5 }))
+    const svc = stubSvc({
+      envs,
+      deletedVersions: Array.from({ length: 2 }, (_, i) => ({ id: `v${i}` })),
+      deletedAudits: Array.from({ length: 1700 }, (_, i) => ({ id: `a${i}` })),
+    })
+    const result = await purgeOldData(svc, { now })
+    // every environment is visited, not just the first 1000
+    const visited = new Set(
+      svc.calls.filter((c) => c[0] === 'eq' && c[1] === 'versions' && c[2] === 'environment_id').map((c) => c[3])
+    )
+    assert.equal(visited.size, 1500)
+    assert.equal(result.deleted_versions, 2)
+    // 1700 audit rows take two capped passes and count in full
+    assert.equal(result.deleted_audit_events, 1700)
   })
 
   it('retention is exactly 90 days', () => {

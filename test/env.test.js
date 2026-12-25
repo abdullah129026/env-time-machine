@@ -32,9 +32,19 @@ function stubSvc({ tables = {}, rpcCalls = [] } = {}) {
     from(table) {
       touched.push(table)
       const rows = tables[table]
+      const filters = []
+      let range = null
       const builder = {
         select() { return builder },
-        eq() { return builder },
+        eq(col, val) { filters.push([col, val]); return builder },
+        order() { return builder },
+        range(from, to) { range = [from, to]; return builder },
+        then(resolve) {
+          let list = Array.isArray(rows) ? rows : []
+          for (const [c, v] of filters) list = list.filter((x) => x[c] === v)
+          if (range) list = list.slice(range[0], range[1] + 1)
+          resolve({ data: list, error: null })
+        },
         async maybeSingle() {
           if (rows instanceof Error) return { data: null, error: rows }
           return { data: rows, error: null }
@@ -50,12 +60,11 @@ describe('getCurrentState', () => {
     const svc = stubSvc({
       tables: {
         environments: { id: 'env-1', version_seq: 3 },
-        versions: {
-          variable_states: [
-            { key: 'ZEBRA', value: 'z' },
-            { key: 'APPLE', value: 'a' },
-          ],
-        },
+        versions: { id: 'v3' },
+        variable_states: [
+          { version_id: 'v3', key: 'ZEBRA', value: 'z', deleted: false },
+          { version_id: 'v3', key: 'APPLE', value: 'a', deleted: false },
+        ],
       },
     })
     const state = await getCurrentState(svc, 'project-1', 'dev')
@@ -75,6 +84,45 @@ describe('getCurrentState', () => {
   it('throws instead of masking database errors', async () => {
     const svc = stubSvc({ tables: { environments: new Error('db down') } })
     await assert.rejects(() => getCurrentState(svc, 'project-1', 'dev'), /db down/)
+  })
+
+  it('pages past the 1000-row cap instead of truncating a big snapshot', async () => {
+    // Cap-enforcing stub: every response carries at most 1000 rows,
+    // embedded or not, like PostgREST with db-max-rows. The old embedded
+    // read returned the first 1000 keys and import/rollback then computed
+    // change sets against that subset.
+    const states = Array.from({ length: 2500 }, (_, i) => ({
+      version_id: 'v1',
+      key: `K${String(i).padStart(4, '0')}`,
+      value: String(i),
+      deleted: false,
+    }))
+    const svc = {
+      from(table) {
+        const filters = []
+        let range = null
+        const b = {
+          select() { return b },
+          eq(c, v) { filters.push([c, v]); return b },
+          order() { return b },
+          range(from, to) { range = [from, to]; return b },
+          then(resolve) {
+            let list = table === 'variable_states' ? states : []
+            for (const [c, v] of filters) list = list.filter((x) => x[c] === v)
+            if (range) list = list.slice(range[0], range[1] + 1)
+            resolve({ data: list.slice(0, 1000), error: null })
+          },
+          async maybeSingle() {
+            if (table === 'environments') return { data: { id: 'env-1', version_seq: 1 }, error: null }
+            return { data: { id: 'v1', variable_states: states.slice(0, 1000) }, error: null }
+          },
+        }
+        return b
+      },
+    }
+    const state = await getCurrentState(svc, 'project-1', 'dev')
+    assert.equal(state.length, 2500)
+    assert.equal(state[2499].key, 'K2499')
   })
 })
 
@@ -233,7 +281,8 @@ describe('previewImport', () => {
       rpcCalls,
       tables: {
         environments: { id: 'env-1', version_seq: 1 },
-        versions: { variable_states: [{ key: 'A', value: '1' }] },
+        versions: { id: 'v1' },
+        variable_states: [{ version_id: 'v1', key: 'A', value: '1', deleted: false }],
       },
     })
     const preview = await previewImport(svc, 'p1', 'dev', 'A=2\nB=3\n')
@@ -253,7 +302,8 @@ describe('applyImport', () => {
       rpcCalls,
       tables: {
         environments: { id: 'env-1', version_seq: 1 },
-        versions: { variable_states: [{ key: 'A', value: '1' }] },
+        versions: { id: 'v1' },
+        variable_states: [{ version_id: 'v1', key: 'A', value: '1', deleted: false }],
       },
     })
     await applyImport(svc, {
@@ -296,12 +346,11 @@ describe('applyImport', () => {
       rpcCalls,
       tables: {
         environments: { id: 'env-1', version_seq: 1 },
-        versions: {
-          variable_states: [
-            { key: 'BROKEN', value: 'old-secret' },
-            { key: 'KEEP', value: '1' },
-          ],
-        },
+        versions: { id: 'v1' },
+        variable_states: [
+          { version_id: 'v1', key: 'BROKEN', value: 'old-secret', deleted: false },
+          { version_id: 'v1', key: 'KEEP', value: '1', deleted: false },
+        ],
       },
     })
     await assert.rejects(

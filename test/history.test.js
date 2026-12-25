@@ -21,13 +21,44 @@ function stubSvc({ env, versions = [], rpcCalls = [] } = {}) {
         }
         return b
       }
+      if (table === 'variable_states') {
+        const all = versions.flatMap((v) =>
+          (v.variable_states ?? []).map((r) => ({ version_id: v.id, ...r }))
+        )
+        const filters = []
+        let range = null
+        const b = {
+          select() { return b },
+          eq(col, val) { filters.push(['eq', col, val]); return b },
+          in(col, vals) { filters.push(['in', col, vals]); return b },
+          order() { return b },
+          range(from, to) { range = [from, to]; return b },
+          then(resolve) {
+            let list = all
+            for (const [op, c, v] of filters) {
+              list = op === 'in' ? list.filter((x) => v.includes(x[c])) : list.filter((x) => x[c] === v)
+            }
+            if (range) list = list.slice(range[0], range[1] + 1)
+            resolve({ data: list.slice(0, 1000), error: null })
+          },
+        }
+        return b
+      }
       const filters = []
       const b = {
         select() { return b },
         eq(col, val) { filters.push([col, val]); return b },
         order() { return b },
         limit() { return b },
-        then(resolve) { resolve({ data: versions, error: null }) },
+        then(resolve) {
+          let budget = 1000
+          const capped = versions.map((v) => {
+            const states = (v.variable_states ?? []).slice(0, budget)
+            budget -= states.length
+            return { ...v, variable_states: states }
+          })
+          resolve({ data: capped, error: null })
+        },
         async maybeSingle() {
           let list = versions
           for (const [c, v] of filters) {
@@ -35,7 +66,11 @@ function stubSvc({ env, versions = [], rpcCalls = [] } = {}) {
             else if (c === 'seq') list = list.filter((x) => x.seq === v)
             else if (c === 'environment_id') list = list.filter((x) => x.environment_id === v)
           }
-          return { data: list[0] ?? null, error: null }
+          const row = list[0]
+          return {
+            data: row ? { ...row, variable_states: (row.variable_states ?? []).slice(0, 1000) } : null,
+            error: null,
+          }
         },
       }
       return b
@@ -127,6 +162,32 @@ describe('getHistory', () => {
     // the oldest shown version still got its predecessor's diff
     const kinds = Object.fromEntries(h.versions[99].diff.map((d) => [d.key, d.kind]))
     assert.deepEqual(kinds, { K5: 'deleted', K6: 'added' })
+  })
+
+
+  it('pages past the 1000-row cap so big snapshots diff in full', async () => {
+    const env = { id: 'env-1', version_seq: 2 }
+    const states = Array.from({ length: 1500 }, (_, i) => ({
+      key: `K${String(i).padStart(4, '0')}`,
+      value: 'x',
+      deleted: false,
+    }))
+    const versions = [
+      {
+        id: 'v2', environment_id: 'env-1', seq: 2, message: 'big import',
+        actor_email: 'a@x.com', kind: 'import', created_at: '2026-10-16T10:00:00Z',
+        variable_states: states,
+      },
+      {
+        id: 'v1', environment_id: 'env-1', seq: 1, message: 'empty',
+        actor_email: 'a@x.com', kind: 'change', created_at: '2026-10-16T09:00:00Z',
+        variable_states: [],
+      },
+    ]
+    const h = await getHistory(stubSvc({ env, versions }), 'project-1', 'dev')
+    assert.equal(h.versions[0].diff.length, 1500)
+    const v = await getVersionState(stubSvc({ env, versions }), 'v2')
+    assert.equal(v.live.length, 1500)
   })
 
   it('returns an empty history for an environment with no versions', async () => {

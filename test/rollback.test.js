@@ -25,13 +25,44 @@ function stubSvc({ env, versions = [], rpcCalls = [] } = {}) {
         }
         return b
       }
+      if (table === 'variable_states') {
+        const all = versions.flatMap((v) =>
+          (v.variable_states ?? []).map((r) => ({ version_id: v.id, ...r }))
+        )
+        const filters = []
+        let range = null
+        const b = {
+          select() { return b },
+          eq(col, val) { filters.push(['eq', col, val]); return b },
+          in(col, vals) { filters.push(['in', col, vals]); return b },
+          order() { return b },
+          range(from, to) { range = [from, to]; return b },
+          then(resolve) {
+            let list = all
+            for (const [op, c, v] of filters) {
+              list = op === 'in' ? list.filter((x) => v.includes(x[c])) : list.filter((x) => x[c] === v)
+            }
+            if (range) list = list.slice(range[0], range[1] + 1)
+            resolve({ data: list.slice(0, 1000), error: null })
+          },
+        }
+        return b
+      }
       const filters = []
       const b = {
         select() { return b },
         eq(col, val) { filters.push([col, val]); return b },
         order() { return b },
         limit() { return b },
-        then(resolve) { resolve({ data: versions, error: null }) },
+        then(resolve) {
+          let budget = 1000
+          const capped = versions.map((v) => {
+            const states = (v.variable_states ?? []).slice(0, budget)
+            budget -= states.length
+            return { ...v, variable_states: states }
+          })
+          resolve({ data: capped, error: null })
+        },
         async maybeSingle() {
           let list = versions
           for (const [c, v] of filters) {
@@ -39,7 +70,11 @@ function stubSvc({ env, versions = [], rpcCalls = [] } = {}) {
             else if (c === 'seq') list = list.filter((x) => x.seq === v)
             else if (c === 'environment_id') list = list.filter((x) => x.environment_id === v)
           }
-          return { data: list[0] ?? null, error: null }
+          const row = list[0]
+          return {
+            data: row ? { ...row, variable_states: (row.variable_states ?? []).slice(0, 1000) } : null,
+            error: null,
+          }
         },
       }
       return b

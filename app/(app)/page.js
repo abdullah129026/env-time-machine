@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { isConfigured, serviceClient } from '@/lib/supabase'
 import { serverClient } from '@/lib/supabase-server'
+import { selectAll, selectInChunks } from '@/lib/paged'
 
 async function currentUser() {
   const supabase = await serverClient()
@@ -29,12 +30,22 @@ export default async function Home() {
 
   const svc = serviceClient()
   const { data: memberships } = svc
-    ? await svc.from('project_members').select('project_id').eq('user_id', user.id)
+    ? await selectAll(() =>
+        svc.from('project_members').select('project_id').eq('user_id', user.id).order('project_id')
+      )
     : { data: [] }
   const ids = (memberships ?? []).map((m) => m.project_id)
-  const { data: projects } = svc && ids.length
-    ? await svc.from('projects').select('id, name, created_at').in('id', ids).order('created_at', { ascending: false })
+  const { data: rows } = svc && ids.length
+    ? await selectInChunks(ids, (chunk) =>
+        svc
+          .from('projects')
+          .select('id, name, created_at')
+          .in('id', chunk)
+          .order('created_at', { ascending: false })
+          .order('id')
+      )
     : { data: [] }
+  const projects = (rows ?? []).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 
   async function createProject(formData) {
     'use server'

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9 - 2026-12-25
+
+- Fix reads and the retention purge silently truncating at the PostgREST 1000-row response cap. Current state, version state, and history embedded `variable_states` in the versions select, so a snapshot over 1000 keys (or 101 history versions sharing 1000 state rows) read a subset with no error, and import and rollback computed their change sets against that subset. States are now read directly and paged through a shared `lib/paged.js` helper; project lists page and chunk their `.in()` reads the same way. The purge read environments unbounded, so past 1000 environments the rest never purged, and counted deleted rows from the capped returned representation. It now pages environments and deletes in passes with an exact count. Three new cap-enforcing stub tests fail on the old code.
+
 ## 0.1.8 - 2026-12-15
 
 - Fix inline comments being stored as part of unquoted values on import: `PORT=3000 # dev server port` imported the value `3000 # dev server port`, and `EMPTY= # set this later` imported `# set this later`, while the quoted form already honored the trailing comment. The import preview shows only key and change kind, so nothing warned before Apply wrote the corrupted value. Whitespace then `#` now starts a comment in unquoted values too; a bare `#` with no space before it (URL fragment, `abc#123`) stays literal. One new test covers the comment, empty-with-comment, fragment, and bare-hash cases; it fails on the old code.

@@ -3,6 +3,7 @@ import { isConfigured, serviceClient } from '@/lib/supabase'
 import { serverClient } from '@/lib/supabase-server'
 import { ProjectSwitcher, UserMenu } from '@/components/SidebarExtras'
 import Topbar from '@/components/Topbar'
+import { selectAll, selectInChunks } from '@/lib/paged'
 
 // Dashboard shell: sidebar (project switcher, nav, user menu) plus the
 // slim topbar with breadcrumb and Cmd+K. Marketing pages use the
@@ -18,18 +19,22 @@ export default async function AppLayout({ children }) {
     if (user) {
       const svc = serviceClient()
       if (svc) {
-        const { data: memberships } = await svc
-          .from('project_members')
-          .select('project_id')
-          .eq('user_id', user.id)
+        const { data: memberships } = await selectAll(() =>
+          svc.from('project_members').select('project_id').eq('user_id', user.id).order('project_id')
+        )
         const ids = (memberships ?? []).map((m) => m.project_id)
         if (ids.length) {
-          const { data: rows } = await svc
-            .from('projects')
-            .select('id, name')
-            .in('id', ids)
-            .order('created_at', { ascending: false })
-          projects = rows ?? []
+          const { data: rows } = await selectInChunks(ids, (chunk) =>
+            svc
+              .from('projects')
+              .select('id, name, created_at')
+              .in('id', chunk)
+              .order('created_at', { ascending: false })
+              .order('id')
+          )
+          projects = (rows ?? [])
+            .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+            .map(({ id, name }) => ({ id, name }))
         }
       }
     }

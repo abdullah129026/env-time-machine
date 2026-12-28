@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10 - 2026-12-28
+
+- Fix history search and the per-key timeline only looking at the newest 100 versions: `getHistory` fetched the newest 101 versions, sliced to 100, and filtered that page, so a match older than the newest 100 versions silently returned nothing, and the UI hides the "Showing the 100 newest versions" hint while a filter is active, so the partial search looked complete. Filtered history now scans in batches of 100 candidates (plus the next older version as the diff predecessor) until it collects 100 matches or runs out of versions; the unfiltered page is unchanged. Two new tests cover a match past the cap for both search and key filters and the 100-match cap; the search test fails on the old code.
+
 ## 0.1.9 - 2026-12-25
 
 - Fix reads and the retention purge silently truncating at the PostgREST 1000-row response cap. Current state, version state, and history embedded `variable_states` in the versions select, so a snapshot over 1000 keys (or 101 history versions sharing 1000 state rows) read a subset with no error, and import and rollback computed their change sets against that subset. States are now read directly and paged through a shared `lib/paged.js` helper; project lists page and chunk their `.in()` reads the same way. The purge read environments unbounded, so past 1000 environments the rest never purged, and counted deleted rows from the capped returned representation. It now pages environments and deletes in passes with an exact count. Three new cap-enforcing stub tests fail on the old code.

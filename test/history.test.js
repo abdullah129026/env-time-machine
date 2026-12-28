@@ -45,14 +45,20 @@ function stubSvc({ env, versions = [], rpcCalls = [] } = {}) {
         return b
       }
       const filters = []
+      let limitN = null
+      let range = null
       const b = {
         select() { return b },
         eq(col, val) { filters.push([col, val]); return b },
         order() { return b },
-        limit() { return b },
+        limit(n) { limitN = n; return b },
+        range(from, to) { range = [from, to]; return b },
         then(resolve) {
           let budget = 1000
-          const capped = versions.map((v) => {
+          let list = versions
+          if (range) list = list.slice(range[0], range[1] + 1)
+          if (limitN != null) list = list.slice(0, limitN)
+          const capped = list.map((v) => {
             const states = (v.variable_states ?? []).slice(0, budget)
             budget -= states.length
             return { ...v, variable_states: states }
@@ -164,6 +170,43 @@ describe('getHistory', () => {
     assert.deepEqual(kinds, { K5: 'deleted', K6: 'added' })
   })
 
+
+  it('search and key filters scan past the newest 100 versions', async () => {
+    const env = { id: 'env-1', version_seq: 105 }
+    const versions = []
+    for (let i = 105; i >= 1; i--) {
+      versions.push({
+        id: `v${i}`, environment_id: 'env-1', seq: i,
+        message: i === 1 ? 'needle rotation' : `routine ${i}`,
+        actor_email: 'a@x.com', kind: 'change', created_at: '2026-10-16T10:00:00Z',
+        variable_states: [{ key: i === 1 ? 'OLD_KEY' : `K${i}`, value: 'x', deleted: false }],
+      })
+    }
+    const svc = stubSvc({ env, versions })
+    const byMsg = await getHistory(svc, 'project-1', 'dev', { search: 'needle' })
+    assert.deepEqual(byMsg.versions.map((v) => v.seq), [1])
+    assert.equal(byMsg.hasMore, false)
+    const byKey = await getHistory(svc, 'project-1', 'dev', { key: 'OLD_KEY' })
+    // OLD_KEY is added in v1 and deleted again in v2, both past the cap
+    assert.deepEqual(byKey.versions.map((v) => v.seq), [2, 1])
+  })
+
+  it('filtered history still caps at the 100 newest matches', async () => {
+    const env = { id: 'env-1', version_seq: 150 }
+    const versions = []
+    for (let i = 150; i >= 1; i--) {
+      versions.push({
+        id: `v${i}`, environment_id: 'env-1', seq: i, message: `routine ${i}`,
+        actor_email: 'a@x.com', kind: 'change', created_at: '2026-10-16T10:00:00Z',
+        variable_states: [{ key: `K${i}`, value: 'x', deleted: false }],
+      })
+    }
+    const h = await getHistory(stubSvc({ env, versions }), 'project-1', 'dev', { search: 'routine' })
+    assert.equal(h.versions.length, 100)
+    assert.equal(h.versions[0].seq, 150)
+    assert.equal(h.versions[99].seq, 51)
+    assert.equal(h.hasMore, true)
+  })
 
   it('pages past the 1000-row cap so big snapshots diff in full', async () => {
     const env = { id: 'env-1', version_seq: 2 }

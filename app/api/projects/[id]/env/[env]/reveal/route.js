@@ -1,5 +1,6 @@
 import { gate, json } from '@/lib/guard'
 import { getCurrentState, keyNameError } from '@/lib/env'
+import { recordRevealAudit } from '@/lib/audit'
 
 export async function GET(request, { params }) {
   const { id, env } = await params
@@ -24,20 +25,13 @@ export async function GET(request, { params }) {
     // best-effort read audit: the read already happened, so a failed
     // insert must never block the response. Never stores the value.
     try {
-      const { data: envRow } = await g.svc
-        .from('environments')
-        .select('id')
-        .eq('project_id', id)
-        .eq('name', env)
-        .maybeSingle()
-      await g.svc.from('audit_events').insert({
-        project_id: id,
-        environment_id: envRow?.id ?? null,
-        actor_id: g.user.id,
-        actor_email: g.user.email ?? '',
+      await recordRevealAudit(g.svc, {
+        projectId: id,
+        envName: env,
+        actorId: g.user.id,
+        actorEmail: g.user.email,
         action: readAction,
-        target_key: key,
-        details: {},
+        targetKey: key,
       })
     } catch (auditErr) {
       console.error('reveal audit insert failed:', auditErr?.message ?? auditErr)

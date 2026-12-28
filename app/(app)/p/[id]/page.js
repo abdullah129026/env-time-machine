@@ -37,17 +37,21 @@ export default async function ProjectPage({ params, searchParams }) {
     throw e
   }
 
-  const { data: project } = await svc
+  const { data: project, error: projErr } = await svc
     .from('projects')
     .select('id, name, deploy_target')
     .eq('id', id)
     .single()
+  // PGRST116 is single() finding no row; anything else is a DB failure,
+  // which must not render as a 404
+  if (projErr && projErr.code !== 'PGRST116') throw projErr
   if (!project) notFound()
 
-  const { data: environments } = await svc
+  const { data: environments, error: envErr } = await svc
     .from('environments')
     .select('name, version_seq')
     .eq('project_id', id)
+  if (envErr) throw envErr
   const headSeq = environments?.find((e) => e.name === env)?.version_seq ?? 0
 
   // current state, masked server-side; plaintext never reaches the page

@@ -19,12 +19,13 @@ export default async function AppLayout({ children }) {
     if (user) {
       const svc = serviceClient()
       if (svc) {
-        const { data: memberships } = await selectAll(() =>
+        const { data: memberships, error: mErr } = await selectAll(() =>
           svc.from('project_members').select('project_id').eq('user_id', user.id).order('project_id')
         )
+        if (mErr) throw mErr
         const ids = (memberships ?? []).map((m) => m.project_id)
         if (ids.length) {
-          const { data: rows } = await selectInChunks(ids, (chunk) =>
+          const { data: rows, error: pErr } = await selectInChunks(ids, (chunk) =>
             svc
               .from('projects')
               .select('id, name, created_at')
@@ -32,6 +33,7 @@ export default async function AppLayout({ children }) {
               .order('created_at', { ascending: false })
               .order('id')
           )
+          if (pErr) throw pErr
           projects = (rows ?? [])
             .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
             .map(({ id, name }) => ({ id, name }))

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { listAuditEvents, AUDIT_ACTIONS } from '../lib/audit.js'
+import { listAuditEvents, recordRevealAudit, AUDIT_ACTIONS } from '../lib/audit.js'
 import { InputError } from '../lib/env.js'
 
 // Chainable PostgREST stub that records every call it saw.
@@ -114,5 +114,59 @@ describe('listAuditEvents', () => {
 
   it('exposes the full audit action list for the filter UI', () => {
     assert.deepEqual([...AUDIT_ACTIONS].sort(), ['change', 'copy', 'create', 'delete', 'import', 'reveal', 'rollback', 'update'])
+  })
+})
+
+describe('recordRevealAudit', () => {
+  function auditStub({ envError = null, insertError = null } = {}) {
+    const inserts = []
+    return {
+      inserts,
+      from(table) {
+        if (table === 'environments') {
+          const b = {
+            select() { return b },
+            eq() { return b },
+            async maybeSingle() {
+              return envError ? { data: null, error: envError } : { data: { id: 'env-1' }, error: null }
+            },
+          }
+          return b
+        }
+        return {
+          async insert(row) {
+            inserts.push(row)
+            return { data: null, error: insertError }
+          },
+        }
+      },
+    }
+  }
+  const args = {
+    projectId: 'proj-1', envName: 'prod', actorId: 'user-1',
+    actorEmail: 'a@x.com', action: 'reveal', targetKey: 'STRIPE_KEY',
+  }
+
+  it('inserts the audit row without any value', async () => {
+    const svc = auditStub()
+    await recordRevealAudit(svc, args)
+    assert.deepEqual(svc.inserts, [{
+      project_id: 'proj-1', environment_id: 'env-1', actor_id: 'user-1',
+      actor_email: 'a@x.com', action: 'reveal', target_key: 'STRIPE_KEY', details: {},
+    }])
+  })
+
+  // supabase-js returns { error }, it does not throw: ignoring the field
+  // made a failed audit insert look like success, so a revealed secret
+  // left no audit row and no log line.
+  it('rejects when the insert returns an error', async () => {
+    const svc = auditStub({ insertError: new Error('insert denied') })
+    await assert.rejects(() => recordRevealAudit(svc, args), /insert denied/)
+  })
+
+  it('rejects when the environment lookup returns an error, without inserting', async () => {
+    const svc = auditStub({ envError: new Error('db down') })
+    await assert.rejects(() => recordRevealAudit(svc, args), /db down/)
+    assert.deepEqual(svc.inserts, [])
   })
 })

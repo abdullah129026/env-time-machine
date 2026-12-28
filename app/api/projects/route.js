@@ -66,5 +66,7 @@ export async function POST(request) {
     .select('id, name, deploy_target, created_at')
     .eq('id', projectId)
     .single()
-  return json({ project }, 201)
+  // the create already committed: a failed read-back must not turn it
+  // into a 201 with a null project (or an error a retry would duplicate)
+  return json({ project: project ?? { id: projectId, name } }, 201)
 }

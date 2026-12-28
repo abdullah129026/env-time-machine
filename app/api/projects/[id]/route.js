@@ -28,11 +28,12 @@ export async function GET(_request, { params }) {
     .single()
   if (error || !project) return json({ error: 'project not found' }, 404)
 
-  const { data: environments } = await svc
+  const { data: environments, error: envErr } = await svc
     .from('environments')
     .select('id, name, version_seq')
     .eq('project_id', id)
     .order('name')
+  if (envErr) return json({ error: 'could not load project' }, 500)
   return json({ project, environments: environments ?? [] })
 }
 
@@ -56,12 +57,13 @@ export async function PATCH(request, { params }) {
     return json({ error: 'could not check membership' }, 500)
   }
 
-  const { data: member } = await svc
+  const { data: member, error: memberErr } = await svc
     .from('project_members')
     .select('role')
     .eq('project_id', id)
     .eq('user_id', data.user.id)
     .maybeSingle()
+  if (memberErr) return json({ error: 'could not check membership' }, 500)
   if (member?.role !== 'owner') return json({ error: 'only owners can change settings' }, 403)
 
   let body

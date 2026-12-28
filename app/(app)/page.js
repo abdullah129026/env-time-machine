@@ -29,13 +29,14 @@ export default async function Home() {
   if (!user) redirect('/login')
 
   const svc = serviceClient()
-  const { data: memberships } = svc
+  const { data: memberships, error: mErr } = svc
     ? await selectAll(() =>
         svc.from('project_members').select('project_id').eq('user_id', user.id).order('project_id')
       )
     : { data: [] }
+  if (mErr) throw mErr
   const ids = (memberships ?? []).map((m) => m.project_id)
-  const { data: rows } = svc && ids.length
+  const { data: rows, error: pErr } = svc && ids.length
     ? await selectInChunks(ids, (chunk) =>
         svc
           .from('projects')
@@ -45,6 +46,7 @@ export default async function Home() {
           .order('id')
       )
     : { data: [] }
+  if (pErr) throw pErr
   const projects = (rows ?? []).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 
   async function createProject(formData) {
